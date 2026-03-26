@@ -8,6 +8,7 @@ from aiogram import Bot, Dispatcher, types
 from aiogram.filters import Command
 from aiogram.methods import DeleteWebhook
 from aiogram.types import Message
+from aiogram.enums import ChatAction
 
 load_dotenv()
 
@@ -31,34 +32,51 @@ async def cmd_start(message: types.Message):
     await message.answer("Привет! Я бот с подключенной нейросетью, отправь свой запрос")
 
 
-@dp.message()
-async def filter_messages(message: Message):
+def get_ai_response(user_text: str, ai_api_key: str) -> str:
     url = "https://api.intelligence.io.solutions/api/v1/chat/completions"
 
     headers = {
         "Content-Type": "application/json",
-        "Authorization": f"Bearer {AI_API_KEY}",
+        "Authorization": f"Bearer {ai_api_key}",
     }
 
     payload = {
         "model": "deepseek-ai/DeepSeek-V3.2",
         "messages": [
             {"role": "system", "content": "You are a helpful assistant"},
-            {"role": "user", "content": message.text}
+            {"role": "user", "content": user_text}
         ],
     }
 
-    try:
-        response = requests.post(url, headers=headers, json=payload, timeout=60)
-        response.raise_for_status()
-        result = response.json()
+    response = requests.post(url, headers=headers, json=payload, timeout=60)
+    response.raise_for_status()
+    result = response.json()
 
-        text = result["choices"][0]["message"]["content"]
+    return result["choices"][0]["message"]["content"]
+
+
+async def keep_typing(chat_id: int):
+    try:
+        while True:
+            await bot.send_chat_action(chat_id=chat_id, action=ChatAction.TYPING)
+            await asyncio.sleep(4)
+    except asyncio.CancelledError:
+        pass
+
+
+@dp.message()
+async def filter_messages(message: Message):
+    typing_task = asyncio.create_task(keep_typing(message.chat.id))
+
+    try:
+        text = await asyncio.to_thread(get_ai_response, message.text, AI_API_KEY)
         await message.answer(text)
 
-    except Exception as e:
+    except Exception:
         logging.exception("Ошибка при запросе к API")
         await message.answer("Произошла ошибка при обращении к сервису.")
+    finally:
+        typing_task.cancel()
 
 
 async def main():
